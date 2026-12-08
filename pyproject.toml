@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ftpaudit"
+version = "1.0.0"
+description = "Audit FTP servers on the internal network: anonymous login and what it exposes (walked a few levels deep, with backups, keys, configs and password files flagged by name), world-writable folders, FTP bounce, ProFTPD mod_copy, and backdoored or vulnerable server versions read from the banner or STAT — listings only, nothing downloaded or uploaded."
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+authors = [{name = "BegdeBekir"}]
+keywords = ["pentest", "security", "network", "ftp", "anonymous-ftp", "vsftpd", "proftpd", "ftp-bounce", "mod-copy"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Environment :: Console",
+    "Intended Audience :: Information Technology",
+    "Topic :: Security",
+    "Topic :: System :: Networking",
+]
+dependencies = []
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[project.urls]
+Homepage = "https://github.com/BegdeBekir/FTPAudit"
+Issues = "https://github.com/BegdeBekir/FTPAudit/issues"
+
+[project.scripts]
+ftpaudit = "ftpaudit.cli:main"
+
+[tool.setuptools]
+packages = ["ftpaudit"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
