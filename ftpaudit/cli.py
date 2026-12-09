@@ -40,13 +40,44 @@ def sensitive(name: str, is_dir: bool = False):
     return names.classify(name, is_dir)
 
 
+IMPLICIT_PORTS = (990,)
+
+
+class ImplicitFTP_TLS(ftplib.FTP_TLS):
+    """FTPS with TLS from the first byte (port 990), as opposed to AUTH TLS on the control connection."""
+
+    def connect(self, host="", port=0, timeout=-999, source_address=None):
+        self.host, self.port = host, port
+        if timeout != -999:
+            self.timeout = timeout
+        raw = socket.create_connection((host, port), self.timeout)
+        self.af = raw.family
+        self.sock = self.context.wrap_socket(raw)
+        self.file = self.sock.makefile("r", encoding=self.encoding)
+        self.welcome = self.getresp()
+        return self.welcome
+
+
+def _tls_ctx():
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    return ctx
+
+
 class Session:
     def __init__(self, host, port, timeout):
         self.host, self.port, self.timeout = host, port, timeout
         self.ftp = None
         self.tls = False
+        self.implicit = False
 
-    def connect(self, use_tls=False):
+    def connect(self, use_tls=False, implicit=False):
+        if implicit:
+            f = ImplicitFTP_TLS(context=_tls_ctx(), timeout=self.timeout)
+            welcome = f.connect(self.host, self.port, timeout=self.timeout)
+            self.ftp, self.tls, self.implicit = f, True, True
+            return welcome
         if use_tls:
             ctx = ssl.create_default_context()
             ctx.check_hostname = False
@@ -59,7 +90,7 @@ class Session:
         return f.getwelcome()
 
     def login(self, user, password):
-        if self.tls:
+        if self.tls and not self.implicit:
             self.ftp.auth()
         r = self.ftp.login(user, password)
         if self.tls:
@@ -161,11 +192,17 @@ def audit(target, args):
     def add(check, sev, title, detail, ev, fix):
         F.append(core.Finding(host, port, check, title, sev, detail, ev, fix))
 
+    implicit = port in IMPLICIT_PORTS or getattr(args, "implicit", False)
     try:
-        banner = s.connect()
-    except (OSError, ftplib.Error, EOFError) as e:
+        banner = s.connect(implicit=implicit)
+    except (OSError, ftplib.Error, EOFError, ssl.SSLError) as e:
         core.debug("%s: %s" % (hp, e))
-        return None
+        s = Session(host, port, args.timeout)
+        try:                                                  # the other kind: implicit FTPS on an odd port, or plain FTP on 990
+            banner = s.connect(implicit=not implicit)
+        except (OSError, ftplib.Error, EOFError, ssl.SSLError) as e2:
+            core.debug("%s: %s" % (hp, e2))
+            return None
     row = {"host": host, "port": port, "banner": banner[:120], "software": "", "tls": "", "login": "", "entries": 0, "sensitive": 0,
            "writable": "", "bounce": "", "site_cmds": ""}
     stat = syst = site_help = ""
@@ -179,7 +216,7 @@ def audit(target, args):
             site_help = s.ftp.sendcmd("SITE HELP")
         except ftplib.Error as e:
             site_help = str(e)
-        row["tls"] = "yes" if re.search(r"AUTH\s+(TLS|SSL)", feat, re.I) else "no"
+        row["tls"] = "implicit" if s.implicit else "yes" if re.search(r"AUTH\s+(TLS|SSL)", feat, re.I) else "no"
         user, password = (args.user, args.password) if args.user else ("anonymous", args.anon_password)
         logged_in = False
         try:
@@ -310,6 +347,7 @@ def parser():
     g.add_argument("--max-entries", type=int, default=2000, help="stop listing after N entries per server (default 2000)")
     g.add_argument("--no-list", action="store_true", help="log in but do not list anything")
     g.add_argument("--no-bounce", action="store_true", help="skip the PORT (FTP bounce) test")
+    g.add_argument("--implicit", action="store_true", help="implicit FTPS (TLS from the first byte) on every port; 990 always is")
     p.set_defaults(timeout=6.0, concurrency=32)
     return p
 

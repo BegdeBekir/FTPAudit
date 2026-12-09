@@ -243,3 +243,67 @@ def test_closed_port():
 def test_parser():
     a = cli.parser().parse_args(["10.0.0.1", "-u", "bob", "-p", "x", "--depth", "1"])
     assert a.user == "bob" and a.password == "x" and a.depth == 1 and a.ports == [21]
+
+
+# -- final pass: implicit FTPS (990) -------------------------------------------------
+import os as _os
+import shutil as _shutil
+import socket as _socket
+import ssl as _ssl
+import subprocess as _sp
+import tempfile as _tf
+import threading as _th
+
+import pytest as _pytest
+
+
+def _cert_ctx():
+    exe = _shutil.which("openssl")
+    if not exe:
+        _pytest.skip("openssl not available to make a throwaway test certificate")
+    d = _tf.mkdtemp()
+    key, crt = _os.path.join(d, "k.pem"), _os.path.join(d, "c.pem")
+    if _sp.run([exe, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", crt, "-days", "1", "-subj", "/CN=t"],
+               capture_output=True).returncode:
+        _pytest.skip("openssl could not make a certificate")
+    ctx = _ssl.SSLContext(_ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(crt, key)
+    return ctx
+
+
+def test_implicit_ftps():
+    ctx = _cert_ctx()
+    srv = _socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(4)
+
+    def loop():
+        while True:
+            try:
+                c, _ = srv.accept()
+            except OSError:
+                return
+            try:
+                t = ctx.wrap_socket(c, server_side=True)
+            except (OSError, _ssl.SSLError):
+                c.close()
+                continue
+            f = t.makefile("rb")
+            t.sendall(b"220 (vsFTPd 3.0.5)\r\n")
+            while True:
+                line = f.readline()
+                if not line:
+                    break
+                cmd = line.split()[0].upper() if line.split() else b""
+                rep = {b"FEAT": b"211-Features:\r\n PBSZ\r\n PROT\r\n211 End\r\n", b"SITE": b"500 no\r\n", b"USER": b"331 pw\r\n",
+                       b"PASS": b"530 Login incorrect.\r\n", b"QUIT": b"221 bye\r\n"}.get(cmd, b"500 ?\r\n")
+                t.sendall(rep)
+                if cmd == b"QUIT":
+                    break
+            t.close()
+    _th.Thread(target=loop, daemon=True).start()
+    port = srv.getsockname()[1]
+    res = cli.audit(core.Target("127.0.0.1", port), args(implicit=True))
+    row = res[0][0]
+    assert row["tls"] == "implicit" and "vsFTPd" in row["banner"] and row["login"].startswith("refused")
+    srv.close()
