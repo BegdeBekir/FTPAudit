@@ -4,6 +4,10 @@
 
 **Audit FTP servers on the internal network: anonymous login and what it exposes (walked a few levels deep, with backups, keys, configs and password files flagged by name), world-writable folders, FTP bounce, ProFTPD mod_copy, and backdoored or vulnerable server versions read from the banner or STAT — listings only, nothing downloaded or uploaded.**
 
+![FTPAudit — a real run](docs/demo.svg)
+
+<sub>A real run, recorded for this README — where it ran is in the window title and under [Tested against](#tested-against).</sub>
+
 FTP servers on internal networks are often forgotten scanners' drop boxes, old firmware update points or backup
 targets — and anonymous login is still common. FTPAudit logs in the way any FTP client does and only looks:
 
